@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de Negócio — Gotemburgo</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script>
+  // Mostra erros de forma legível (em vez de só "Script error")
+  window.addEventListener("error", e => {
+    const b = document.getElementById("errbox"); if(!b) return;
+    b.style.display = "block";
+    b.textContent += `Erro: ${e.message || "script externo falhou"} ${e.filename ? "(" + e.filename.split("/").pop() + ":" + e.lineno + ")" : ""}\n`;
+  });
+</script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<style>
+  :root{
+    --bg:#f6f5f1; --panel:#ffffff; --ink:#1d2321; --muted:#6b726f; --line:#e3e1da;
+    --accent:#0f766e; --accent-soft:#d9efec; --red:#c2410c; --green:#15803d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+  header{display:flex;align-items:baseline;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{font-size:18px;margin:0}
+  header span{color:var(--muted);font-size:13px}
+  .layout{display:grid;grid-template-columns:400px 1fr;height:calc(100vh - 49px)}
+  aside{overflow-y:auto;border-right:1px solid var(--line);background:var(--panel);padding:14px 16px 40px}
+  main{display:flex;flex-direction:column;overflow:hidden}
+  #map{height:52vh;min-height:300px;position:relative}
+  #results{flex:1;overflow-y:auto;padding:14px 18px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin:18px 0 8px}
+  h2:first-child{margin-top:0}
+  label{display:block;font-size:12px;color:var(--muted);margin:8px 0 3px}
+  input[type=number],select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+  input[type=range]{width:100%}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .hint{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.35}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .kpi .v{font-size:20px;font-weight:650;margin-top:2px}
+  .kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:right;padding:5px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:600;font-size:11.5px}
+  .tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+  .tabs button{border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px}
+  .tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .tab{display:none}.tab.on{display:block}
+  .btn{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer;margin-top:10px}
+  .btn.ghost{background:var(--accent-soft);color:var(--accent)}
+  .neg{color:var(--red)} .pos{color:var(--green)}
+  .status{position:absolute;top:10px;left:10px;z-index:5;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px}
+  .legend{position:absolute;bottom:28px;left:10px;z-index:5;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:11.5px;line-height:1.7}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+  textarea{width:100%;height:220px;font:12px ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:8px}
+  .warn{background:#fff7e6;border:1px solid #f3d9a4;border-radius:8px;padding:8px 10px;font-size:12px;color:#7a5410;margin-bottom:12px}
+  input.small{width:80px;padding:3px 5px}
+  @media (max-width:900px){.layout{grid-template-columns:1fr;height:auto}aside{border-right:0}#map{height:60vh}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador de Negócio · Gotemburgo</h1>
+  <span>35 tipos de negócio · arraste o marcador no mapa para escolher o local</span>
+</header>
+
+<div class="layout">
+<aside>
+  <h2>1 · Negócio</h2>
+  <label>Tipo de negócio</label>
+  <select id="bizType">
+    <option value="pizza">Pizzaria</option>
+    <option value="sushi">Sushi</option>
+    <option value="ramen">Ramen</option>
+    <option value="burger">Hamburgueria</option>
+    <option value="kiosk">Quiosque (café / korv)</option>
+  </select>
+
+  <h2>2 · Local</h2>
+  <label>Raio de abrangência: <b id="radiusLbl">600</b> m</label>
+  <input type="range" id="radius" min="200" max="1500" step="50" value="600">
+  <div class="hint">Raio a pé. Delivery tem alcance maior; use um raio maior para simular.</div>
+  <div class="row">
+    <div><label>Densidade (hab/km²)</label><input type="number" id="density"></div>
+    <div><label>Aluguel (kr/m²/ano)</label><input type="number" id="rentM2"></div>
+  </div>
+  <div class="hint" id="zoneHint">Valores preenchidos pela zona mais próxima, editáveis.</div>
+  <label>Contagem manual de pedestres (pessoas/hora, 0 = estimar)</label>
+  <input type="number" id="pedHour" value="0" min="0">
+
+  <h2>3 · Operação</h2>
+  <div class="row">
+    <div><label>Área do ponto (m²)</label><input type="number" id="areaM2"></div>
+    <div><label>Funcionários (FTE)</label><input type="number" id="staff" step="0.5"></div>
+  </div>
+  <div class="row">
+    <div><label>Salário bruto/mês (kr)</label><input type="number" id="salary" value="30000"></div>
+    <div><label>Encargos (arbetsgivaravg. %)</label><input type="number" id="empTax" value="31.42" step="0.01"></div>
+  </div>
+  <div class="row">
+    <div><label>Dias abertos/mês</label><input type="number" id="days" value="30"></div>
+    <div><label>Horas abertas/dia</label><input type="number" id="hours" value="11"></div>
+  </div>
+  <div class="row">
+    <div><label>Investimento inicial (kr)</label><input type="number" id="invest"></div>
+    <div><label>Outros fixos/mês (kr)</label><input type="number" id="otherFixed" value="18000"></div>
+  </div>
+  <div class="hint">Outros fixos: energia, seguro, contador, internet, manutenção.</div>
+
+  <h2>4 · Demanda</h2>
+  <div class="row">
+    <div><label>Visitas/morador/mês na categoria</label><input type="number" id="freq" step="0.1"></div>
+    <div><label>Fatia máx. de mercado (%)</label><input type="number" id="shareMax" value="30"></div>
+  </div>
+  <div class="row">
+    <div><label>Conversão de passantes (%)</label><input type="number" id="conv" value="1.2" step="0.1"></div>
+    <div><label>Itens por cliente</label><input type="number" id="itemsPerCust" value="1.15" step="0.05"></div>
+  </div>
+  <div class="row">
+    <div><label>Bebidas/extras (% do ticket)</label><input type="number" id="extrasPct" value="18"></div>
+    <div><label>Vendas via app delivery (%)</label><input type="number" id="deliveryPct" value="25"></div>
+  </div>
+  <div class="row">
+    <div><label>Comissão app (%)</label><input type="number" id="deliveryFee" value="28"></div>
+    <div><label>Moms sobre vendas (%)</label><input type="number" id="moms" value="12" step="0.5"></div>
+  </div>
+  <div class="hint">Confira a alíquota de moms vigente para restaurante/take-away antes de usar.</div>
+
+  <h2>5 · Preço</h2>
+  <label>CMV-alvo (custo do prato ÷ preço sem moms): <b id="cmvLbl">30</b>%</label>
+  <input type="range" id="cmv" min="20" max="45" value="30">
+  <label><input type="checkbox" id="useSuggested"> Usar preços sugeridos pelo CMV (senão, preço de mercado de referência)</label>
+
+  <button class="btn" id="recalc">Recalcular</button>
+</aside>
+
+<main>
+  <div id="map">
+    <div class="status" id="status">Carregando mapa…</div>
+    <div class="legend">
+      <div><span class="dot" style="background:#dc2626"></span>Concorrente direto</div>
+      <div><span class="dot" style="background:#64748b"></span>Outros restaurantes/cafés</div>
+      <div><span class="dot" style="background:#2563eb"></span>Pontos de transporte</div>
+    </div>
+  </div>
+
+  <div id="results">
+    <pre id="errbox" style="display:none;background:#fdecea;border:1px solid #f5b5ad;color:#8a1c12;border-radius:8px;padding:8px 10px;font-size:12px;white-space:pre-wrap;margin:0 0 12px"></pre>
+    <div class="warn">Protótipo. Concorrentes e transporte vêm do OpenStreetMap em tempo real. Densidade, aluguel, preços de insumos e preços de mercado são <b>valores de partida ilustrativos</b>, não verificados; substitua por dados do SCB, anúncios reais e cotações de fornecedores.</div>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="tabs">
+      <button data-tab="t-local" class="on">Local</button>
+      <button data-tab="t-menu">Cardápio & preços</button>
+      <button data-tab="t-supply">Insumos & compras</button>
+      <button data-tab="t-year">Primeiro ano</button>
+      <button data-tab="t-ai">Prompt para IA</button>
+    </div>
+
+    <div class="tab on" id="t-local"></div>
+    <div class="tab" id="t-menu"></div>
+    <div class="tab" id="t-supply"></div>
+    <div class="tab" id="t-year">
+      <div class="tabs" id="scenarioTabs">
+        <button data-sc="0.7">Pessimista</button>
+        <button data-sc="1" class="on">Base</button>
+        <button data-sc="1.3">Otimista</button>
+      </div>
+      <div class="card"><canvas id="chart" height="110"></canvas></div>
+      <div class="card" id="yearTable"></div>
+    </div>
+    <div class="tab" id="t-ai">
+      <div class="card">
+        <p style="margin-top:0">Copie este resumo e cole numa ferramenta de IA para pedir revisão do cardápio, riscos e sugestões. Numa versão publicada, o site enviaria isso a um backend (ex.: Cloudflare Worker) que chama a API do modelo, sem expor a chave.</p>
+        <textarea id="prompt" readonly></textarea>
+        <button class="btn" id="copyPrompt">Copiar prompt</button>
+      </div>
+    </div>
+  </div>
+</main>
+</div>
+
+<script>
+/* ===================== DADOS DE PARTIDA (ilustrativos) ===================== */
+// Zonas de Gotemburgo: centroide aproximado, densidade (hab/km²), aluguel de loja térrea (kr/m²/ano), fator de movimento de pedestres (0–1).
+// TODO: substituir densidade pela grade do SCB e aluguel por anúncios/relatórios reais.
+const ZONES = [
+  {n:"Inom Vallgraven",        lat:57.7055,lon:11.9680,dens:6000, rent:3500,ped:1.00},
+  {n:"Nordstaden",             lat:57.7095,lon:11.9685,dens:3000, rent:3800,ped:1.00},
+  {n:"Lorensberg / Avenyn",    lat:57.6990,lon:11.9790,dens:9000, rent:3000,ped:0.90},
+  {n:"Vasastaden",             lat:57.7000,lon:11.9650,dens:14000,rent:2500,ped:0.70},
+  {n:"Haga",                   lat:57.6985,lon:11.9560,dens:14000,rent:2800,ped:0.80},
+  {n:"Linnéstaden",            lat:57.6955,lon:11.9520,dens:15000,rent:2600,ped:0.75},
+  {n:"Majorna",                lat:57.6920,lon:11.9230,dens:12000,rent:1800,ped:0.50},
+  {n:"Kungsladugård",          lat:57.6850,lon:11.9180,dens:9000, rent:1500,ped:0.40},
+  {n:"Johanneberg",            lat:57.6890,lon:11.9800,dens:10000,rent:2000,ped:0.50},
+  {n:"Gårda",                  lat:57.7030,lon:11.9930,dens:7000, rent:2000,ped:0.50},
+  {n:"Örgryte",                lat:57.6960,lon:12.0050,dens:6000, rent:1700,ped:0.35},
+  {n:"Redbergslid / Olskroken",lat:57.7140,lon:12.0050,dens:9000, rent:1500,ped:0.40},
+  {n:"Lindholmen",             lat:57.7070,lon:11.9380,dens:5000, rent:2200,ped:0.50},
+  {n:"Eriksberg",              lat:57.7020,lon:11.9150,dens:6000, rent:1700,ped:0.35},
+  {n:"Backaplan",              lat:57.7200,lon:11.9500,dens:4000, rent:1900,ped:0.50},
+  {n:"Kvillebäcken",           lat:57.7250,lon:11.9600,dens:8000, rent:1600,ped:0.40},
+  {n:"Frölunda",               lat:57.6520,lon:11.9120,dens:5000, rent:1500,ped:0.40},
+  {n:"Angered",                lat:57.7980,lon:12.0480,dens:4000, rent:1100,ped:0.35},
+];
+
+// Insumos: preço (kr/kg ou kr/un), validade em dias (define frequência de compra)
+const ING = {
+  farinha:{n:"Farinha tipo 00",p:12,u:"kg",life:180},
+  mussarela:{n:"Mussarela",p:90,u:"kg",life:14},
+  molho:{n:"Molho de tomate",p:30,u:"kg",life:5},
+  pepperoni:{n:"Pepperoni",p:180,u:"kg",life:21},
+  presunto:{n:"Presunto",p:150,u:"kg",life:7},
+  cogumelo:{n:"Cogumelo",p:60,u:"kg",life:4},
+  manjericao:{n:"Manjericão fresco",p:400,u:"kg",life:3},
+  azeite:{n:"Azeite",p:90,u:"kg",life:180},
+  arroz:{n:"Arroz japonês",p:30,u:"kg",life:365},
+  salmao:{n:"Salmão (grau sushi)",p:230,u:"kg",life:2},
+  atum:{n:"Atum (grau sushi)",p:320,u:"kg",life:2},
+  nori:{n:"Alga nori",p:800,u:"kg",life:365},
+  vinagre:{n:"Vinagre de arroz",p:40,u:"kg",life:365},
+  abacate:{n:"Abacate",p:60,u:"kg",life:5},
+  pepino:{n:"Pepino",p:25,u:"kg",life:7},
+  creamcheese:{n:"Cream cheese",p:80,u:"kg",life:21},
+  camarao:{n:"Camarão (congelado)",p:250,u:"kg",life:90},
+  lamen:{n:"Macarrão ramen fresco",p:50,u:"kg",life:14},
+  ossos:{n:"Ossos/caldo de porco",p:40,u:"kg",life:3},
+  chashu:{n:"Barriga de porco",p:120,u:"kg",life:5},
+  ovo:{n:"Ovos",p:40,u:"kg",life:21},
+  cebolinha:{n:"Cebolinha",p:120,u:"kg",life:5},
+  miso:{n:"Missô",p:80,u:"kg",life:180},
+  shoyu:{n:"Shoyu",p:50,u:"kg",life:365},
+  brioche:{n:"Pão brioche",p:45,u:"kg",life:4},
+  carne:{n:"Carne moída (blend)",p:140,u:"kg",life:2},
+  cheddar:{n:"Cheddar",p:110,u:"kg",life:30},
+  bacon:{n:"Bacon",p:130,u:"kg",life:14},
+  alface:{n:"Alface",p:50,u:"kg",life:4},
+  tomate:{n:"Tomate",p:35,u:"kg",life:6},
+  fritas:{n:"Batata frita congelada",p:25,u:"kg",life:365},
+  oleo:{n:"Óleo de fritura",p:25,u:"kg",life:180},
+  salsicha:{n:"Salsicha (korv)",p:110,u:"kg",life:21},
+  paohd:{n:"Pão de hot dog",p:35,u:"kg",life:5},
+  cafe:{n:"Café em grão",p:250,u:"kg",life:90},
+  leite:{n:"Leite",p:13,u:"kg",life:7},
+  embalagem:{n:"Embalagem (por pedido)",p:4,u:"un",life:365},
+};
+
+// Cardápios: g por porção (ou un), fatia das vendas (mix), preço de mercado de referência (kr, com moms)
+const MENUS = {
+  pizza:{label:"Pizzaria",invest:900000,area:90,staff:4,freq:0.8,comp:/pizza/i,
+    items:[
+      {n:"Margherita",mix:.30,ref:135,r:{farinha:180,mussarela:120,molho:80,manjericao:3,azeite:10,embalagem:1}},
+      {n:"Pepperoni",mix:.25,ref:155,r:{farinha:180,mussarela:120,molho:80,pepperoni:60,embalagem:1}},
+      {n:"Funghi & presunto",mix:.20,ref:155,r:{farinha:180,mussarela:110,molho:80,presunto:60,cogumelo:50,embalagem:1}},
+      {n:"Quattro formaggi",mix:.15,ref:165,r:{farinha:180,mussarela:150,cheddar:40,creamcheese:30,embalagem:1}},
+      {n:"Kebabpizza",mix:.10,ref:150,r:{farinha:180,mussarela:110,molho:80,carne:90,alface:20,embalagem:1}},
+    ]},
+  sushi:{label:"Sushi",invest:700000,area:70,staff:4,freq:0.6,comp:/sushi|japanese|poke/i,
+    items:[
+      {n:"Mix 12 peças",mix:.35,ref:169,r:{arroz:180,vinagre:15,salmao:90,atum:30,nori:3,pepino:20,embalagem:1}},
+      {n:"Salmão 10 peças",mix:.25,ref:155,r:{arroz:160,vinagre:12,salmao:120,nori:2,embalagem:1}},
+      {n:"Poke bowl",mix:.20,ref:145,r:{arroz:200,vinagre:10,salmao:100,abacate:50,pepino:40,embalagem:1}},
+      {n:"California 8 peças",mix:.12,ref:129,r:{arroz:150,vinagre:10,camarao:50,abacate:40,creamcheese:20,nori:3,embalagem:1}},
+      {n:"Veggie 10 peças",mix:.08,ref:125,r:{arroz:160,vinagre:12,abacate:60,pepino:50,creamcheese:20,nori:3,embalagem:1}},
+    ]},
+  ramen:{label:"Ramen",invest:800000,area:75,staff:4,freq:0.4,comp:/ramen|noodle|japanese/i,
+    items:[
+      {n:"Tonkotsu",mix:.40,ref:175,r:{lamen:140,ossos:450,chashu:80,ovo:50,cebolinha:10,embalagem:1}},
+      {n:"Shoyu",mix:.25,ref:165,r:{lamen:140,ossos:300,shoyu:30,chashu:70,ovo:50,cebolinha:10,embalagem:1}},
+      {n:"Missô",mix:.20,ref:169,r:{lamen:140,ossos:300,miso:40,chashu:70,ovo:50,cebolinha:10,embalagem:1}},
+      {n:"Veggie ramen",mix:.10,ref:159,r:{lamen:140,miso:40,cogumelo:80,ovo:50,cebolinha:10,embalagem:1}},
+      {n:"Gyoza (6 un.)",mix:.05,ref:79,r:{farinha:60,carne:70,cebolinha:10,shoyu:10,embalagem:1}},
+    ]},
+  burger:{label:"Hamburgueria",invest:800000,area:85,staff:4,freq:0.9,comp:/burger/i,
+    items:[
+      {n:"Cheeseburger + fritas",mix:.35,ref:159,r:{brioche:80,carne:150,cheddar:30,alface:15,tomate:30,fritas:150,oleo:20,embalagem:1}},
+      {n:"Bacon burger + fritas",mix:.25,ref:175,r:{brioche:80,carne:150,cheddar:30,bacon:40,alface:15,fritas:150,oleo:20,embalagem:1}},
+      {n:"Duplo + fritas",mix:.15,ref:195,r:{brioche:80,carne:300,cheddar:50,fritas:150,oleo:20,embalagem:1}},
+      {n:"Veggie burger + fritas",mix:.10,ref:159,r:{brioche:80,cogumelo:120,cheddar:30,alface:15,tomate:30,fritas:150,oleo:20,embalagem:1}},
+      {n:"Fritas grande",mix:.15,ref:55,r:{fritas:250,oleo:30,embalagem:1}},
+    ]},
+  kiosk:{label:"Quiosque",invest:250000,area:15,staff:2,freq:3,comp:/coffee|hot_dog|sausage|sandwich|kiosk/i,
+    items:[
+      {n:"Café",mix:.40,ref:35,r:{cafe:18,leite:30,embalagem:1}},
+      {n:"Cappuccino/latte",mix:.20,ref:45,r:{cafe:18,leite:180,embalagem:1}},
+      {n:"Korv med bröd",mix:.25,ref:45,r:{salsicha:100,paohd:50,embalagem:1}},
+      {n:"Korv + mos/fritas",mix:.15,ref:79,r:{salsicha:100,paohd:50,fritas:150,oleo:15,embalagem:1}},
+    ]},
+};
+
+/* ===================== 30 TIPOS ADICIONAIS ===================== */
+Object.assign(ING, {
+  frango:{n:"Frango (filé/coxa)",p:85,u:"kg",life:2},
+  cordeiro:{n:"Carne de kebab/cordeiro",p:140,u:"kg",life:3},
+  pita:{n:"Pão pita",p:40,u:"kg",life:4},
+  tortilla:{n:"Tortilha",p:40,u:"kg",life:30},
+  feijao:{n:"Feijão (lata)",p:22,u:"kg",life:365},
+  feijaopreto:{n:"Feijão preto",p:30,u:"kg",life:365},
+  feta:{n:"Queijo feta",p:110,u:"kg",life:21},
+  grao:{n:"Grão-de-bico",p:25,u:"kg",life:365},
+  tahine:{n:"Tahine",p:90,u:"kg",life:180},
+  iogurte:{n:"Iogurte grego",p:40,u:"kg",life:14},
+  arrozj:{n:"Arroz jasmim/basmati",p:30,u:"kg",life:365},
+  coco:{n:"Leite de coco",p:35,u:"kg",life:365},
+  curry:{n:"Pasta de curry/especiarias",p:150,u:"kg",life:180},
+  noodle:{n:"Noodle de arroz",p:40,u:"kg",life:365},
+  ervas:{n:"Ervas frescas (coentro etc.)",p:300,u:"kg",life:4},
+  boi:{n:"Carne bovina (corte/fatiada)",p:220,u:"kg",life:3},
+  ossosboi:{n:"Ossos/caldo bovino",p:45,u:"kg",life:3},
+  costela:{n:"Costela de porco",p:85,u:"kg",life:3},
+  broto:{n:"Broto de feijão",p:60,u:"kg",life:3},
+  molhopeixe:{n:"Molho de peixe/ostra",p:60,u:"kg",life:365},
+  manteiga:{n:"Manteiga",p:100,u:"kg",life:60},
+  creme:{n:"Creme de leite",p:50,u:"kg",life:14},
+  acucar:{n:"Açúcar",p:15,u:"kg",life:365},
+  frutasv:{n:"Frutas vermelhas congeladas",p:60,u:"kg",life:365},
+  banana:{n:"Banana",p:25,u:"kg",life:5},
+  acai:{n:"Polpa de açaí",p:120,u:"kg",life:180},
+  granola:{n:"Granola",p:70,u:"kg",life:120},
+  parmesao:{n:"Parmesão",p:250,u:"kg",life:60},
+  tapioca:{n:"Pérolas de tapioca",p:50,u:"kg",life:365},
+  cha:{n:"Chá (folhas/matcha)",p:400,u:"kg",life:365},
+  xarope:{n:"Xarope/syrup",p:40,u:"kg",life:365},
+  chocolate:{n:"Chocolate",p:120,u:"kg",life:180},
+  morango:{n:"Morango",p:70,u:"kg",life:4},
+  peixe:{n:"Peixe branco (bacalhau)",p:160,u:"kg",life:2},
+  mexilhao:{n:"Mexilhões",p:80,u:"kg",life:2},
+  batata:{n:"Batata",p:15,u:"kg",life:30},
+  kimchi:{n:"Kimchi",p:80,u:"kg",life:30},
+  gochujang:{n:"Gochujang",p:100,u:"kg",life:180},
+  porco:{n:"Carne de porco",p:90,u:"kg",life:2},
+  chorizo:{n:"Chorizo",p:150,u:"kg",life:30},
+  pimentao:{n:"Pimentão",p:45,u:"kg",life:7},
+  manchego:{n:"Queijo manchego",p:250,u:"kg",life:60},
+  vinho:{n:"Vinho da casa (L)",p:90,u:"kg",life:3},
+  paofermentado:{n:"Pão de fermentação natural",p:45,u:"kg",life:4},
+  baguete:{n:"Baguete",p:40,u:"kg",life:2},
+  salmaodef:{n:"Salmão defumado",p:300,u:"kg",life:14},
+  quinoa:{n:"Quinoa",p:50,u:"kg",life:365},
+  espinafre:{n:"Espinafre",p:60,u:"kg",life:4},
+  tofu:{n:"Tofu",p:50,u:"kg",life:14},
+  leiteaveia:{n:"Bebida de aveia",p:20,u:"kg",life:30},
+  maca:{n:"Maçã",p:25,u:"kg",life:30},
+  especiarias:{n:"Canela/cardamomo",p:450,u:"kg",life:365},
+  fermento:{n:"Fermento",p:60,u:"kg",life:60},
+  polvilho:{n:"Polvilho",p:40,u:"kg",life:365},
+  linguica:{n:"Linguiça",p:110,u:"kg",life:21},
+  cebola:{n:"Cebola",p:15,u:"kg",life:30},
+  limao:{n:"Limão",p:40,u:"kg",life:14},
+  azeitona:{n:"Azeitonas",p:90,u:"kg",life:60},
+  gengibre:{n:"Gengibre/alho",p:60,u:"kg",life:21},
+});
+
+const T = (label,g,invest,area,staff,freq,comp,items) => ({label,g,invest,area,staff,freq,comp,
+  items:items.map(([n,mix,ref,r])=>({n,mix,ref,r}))});
+const E = {embalagem:1};
+
+Object.assign(MENUS, {
+  kebab: T("Kebab & falafel","Street food & lanches",500000,60,3,0.8,/kebab|falafel|shawarma|turkish/i,[
+    ["Kebabtallrik",.35,115,{cordeiro:180,fritas:150,oleo:15,alface:30,tomate:30,iogurte:40,...E}],
+    ["Kebabrulle",.30,105,{cordeiro:160,tortilla:90,alface:30,tomate:30,iogurte:40,...E}],
+    ["Falafel no pão",.20,95,{grao:120,pita:90,alface:30,tomate:30,tahine:25,oleo:15,...E}],
+    ["Prato meze",.15,125,{grao:100,tahine:30,feta:60,pita:80,tomate:40,azeite:15,...E}]]),
+  tacos: T("Taqueria (tacos)","Street food & lanches",650000,70,4,0.5,/mexican|tex-mex|taco/i,[
+    ["3 tacos de carne",.35,139,{tortilla:90,boi:150,cebola:30,ervas:5,limao:15,...E}],
+    ["3 tacos de frango",.30,129,{tortilla:90,frango:150,pimentao:40,ervas:5,limao:15,...E}],
+    ["Quesadilla",.20,119,{tortilla:120,cheddar:80,frango:80,pimentao:30,...E}],
+    ["Nachos",.15,99,{tortilla:120,cheddar:80,feijao:80,abacate:50,oleo:20,...E}]]),
+  burrito: T("Burrito bar","Street food & lanches",600000,65,3,0.4,/burrito|mexican|tex-mex/i,[
+    ["Burrito de carne",.40,135,{tortilla:110,boi:130,arrozj:120,feijaopreto:80,cheddar:30,...E}],
+    ["Burrito de frango",.35,129,{tortilla:110,frango:130,arrozj:120,feijaopreto:80,cheddar:30,...E}],
+    ["Burrito bowl veg",.25,125,{arrozj:150,feijaopreto:100,abacate:60,tomate:50,pimentao:40,...E}]]),
+  frango: T("Frango frito","Street food & lanches",600000,70,4,0.6,/chicken|fried/i,[
+    ["Balde 6 pedaços",.30,189,{frango:700,farinha:80,oleo:60,especiarias:3,...E}],
+    ["Sanduíche de frango",.35,109,{frango:150,brioche:80,alface:20,oleo:20,farinha:25,...E}],
+    ["Tiras + fritas",.25,115,{frango:180,farinha:30,fritas:150,oleo:30,...E}],
+    ["Asas (8 un.)",.10,119,{frango:350,oleo:30,xarope:15,gochujang:10,...E}]]),
+  deli: T("Delicatessen / sanduíches","Street food & lanches",450000,50,3,1.0,/sandwich|deli/i,[
+    ["Roast beef",.30,115,{paofermentado:120,boi:90,cheddar:25,alface:20,cebola:15,...E}],
+    ["Frango com pesto",.30,109,{paofermentado:120,frango:90,manjericao:10,azeite:10,tomate:30,...E}],
+    ["Salmão defumado",.20,125,{paofermentado:120,salmaodef:70,creamcheese:30,espinafre:15,...E}],
+    ["Caprese",.20,99,{paofermentado:120,mussarela:80,tomate:50,manjericao:5,azeite:10,...E}]]),
+  crepe: T("Crepes & galettes","Street food & lanches",400000,45,3,0.4,/crepe|crêpe|pancake|galette/i,[
+    ["Crepe chocolate & banana",.30,89,{farinha:50,ovo:40,leite:100,chocolate:30,banana:60,...E}],
+    ["Crepe morango & creme",.25,95,{farinha:50,ovo:40,leite:100,morango:70,creme:40,...E}],
+    ["Galette presunto, queijo e ovo",.30,129,{farinha:70,ovo:90,leite:100,presunto:50,cheddar:40,...E}],
+    ["Galette salmão",.15,145,{farinha:70,ovo:40,leite:100,salmaodef:60,creme:30,espinafre:30,...E}]]),
+
+  massa: T("Massas frescas (italiano)","Pizza & massas",750000,90,5,0.5,/italian|pasta/i,[
+    ["Carbonara",.30,159,{farinha:100,ovo:80,bacon:60,parmesao:25,...E}],
+    ["Bolonhesa",.25,155,{farinha:100,ovo:40,carne:120,molho:100,parmesao:15,...E}],
+    ["Pesto",.20,149,{farinha:100,ovo:40,manjericao:20,azeite:25,parmesao:25,...E}],
+    ["Frutos do mar",.15,189,{farinha:100,ovo:40,camarao:80,mexilhao:80,molho:60,azeite:15,...E}],
+    ["Tiramisù",.10,79,{cafe:5,ovo:40,creme:60,acucar:25,chocolate:5,farinha:20}]]),
+
+  thai: T("Tailandês","Asiático",750000,90,5,0.5,/thai/i,[
+    ["Pad thai com frango",.35,149,{noodle:120,frango:120,ovo:50,broto:40,molhopeixe:15,...E}],
+    ["Curry verde",.30,155,{frango:130,coco:150,curry:25,arrozj:90,ervas:5,...E}],
+    ["Pad kra pao (boi)",.20,159,{boi:130,arrozj:90,ervas:10,ovo:50,molhopeixe:15,...E}],
+    ["Tom yum de camarão",.15,149,{camarao:100,coco:100,curry:20,limao:20,ervas:10,...E}]]),
+  pho: T("Vietnamita (pho / banh mi)","Asiático",650000,70,4,0.4,/vietnamese|pho|banh/i,[
+    ["Pho bo",.40,155,{noodle:120,boi:100,ossosboi:450,broto:40,ervas:10,limao:15,...E}],
+    ["Pho ga",.20,145,{noodle:120,frango:110,ossosboi:300,ervas:10,...E}],
+    ["Banh mi",.30,99,{baguete:100,porco:100,pepino:30,ervas:5,...E}],
+    ["Rolinhos frescos",.10,89,{noodle:40,camarao:60,alface:30,ervas:10,...E}]]),
+  chines: T("Chinês","Asiático",700000,110,5,0.5,/chinese|cantonese|sichuan/i,[
+    ["Frango agridoce",.30,145,{frango:150,farinha:30,oleo:25,pimentao:50,xarope:20,arrozj:100,...E}],
+    ["Carne ao molho de ostra",.25,159,{boi:140,molhopeixe:20,pimentao:60,arrozj:100,...E}],
+    ["Arroz frito",.25,129,{arrozj:180,ovo:60,porco:60,cebola:30,shoyu:15,...E}],
+    ["Rolinho primavera (3)",.20,59,{farinha:50,porco:40,broto:40,oleo:20,...E}]]),
+  coreano: T("Coreano","Asiático",750000,90,5,0.3,/korean/i,[
+    ["Bibimbap",.35,159,{arroz:180,boi:90,ovo:50,espinafre:40,broto:40,gochujang:20,...E}],
+    ["Frango frito coreano",.35,155,{frango:200,farinha:40,oleo:30,gochujang:25,xarope:15,...E}],
+    ["Kimchi jjigae",.15,145,{kimchi:120,porco:80,tofu:80,gochujang:15,arroz:120,...E}],
+    ["Kimbap",.15,99,{arroz:150,nori:3,ovo:40,pepino:30,boi:40,...E}]]),
+  poke: T("Poke bowl","Asiático",500000,55,3,0.5,/poke|hawaiian/i,[
+    ["Poke de salmão",.40,149,{arroz:180,vinagre:10,salmao:110,abacate:50,pepino:40,shoyu:15,...E}],
+    ["Poke de atum",.20,159,{arroz:180,atum:110,abacate:50,pepino:40,shoyu:15,...E}],
+    ["Frango teriyaki",.25,139,{arroz:180,frango:120,abacate:40,pepino:40,shoyu:20,xarope:10,...E}],
+    ["Tofu",.15,129,{arroz:180,tofu:120,abacate:50,pepino:40,shoyu:15,...E}]]),
+  dimsum: T("Dumplings / dim sum","Asiático",650000,70,4,0.3,/dim_sum|dumpling/i,[
+    ["Gyoza de porco (8)",.35,125,{farinha:90,porco:120,cebolinha:15,gengibre:5,shoyu:15,oleo:10,...E}],
+    ["Har gow de camarão (6)",.20,135,{farinha:70,camarao:100,gengibre:5,shoyu:10,...E}],
+    ["Bao de porco (3)",.25,129,{farinha:150,fermento:3,porco:120,xarope:15,pepino:20,...E}],
+    ["Dumplings veg (8)",.20,115,{farinha:90,tofu:80,espinafre:50,cebolinha:15,shoyu:15,...E}]]),
+
+  bageri: T("Padaria artesanal","Cafés, padarias & doces",900000,80,4,2.0,/bakery|bageri|pastry/i,[
+    ["Pão de fermentação natural",.30,65,{farinha:480,...E}],
+    ["Kanelbulle",.30,39,{farinha:70,manteiga:20,acucar:20,leite:35,especiarias:2,fermento:3}],
+    ["Kardemummabulle",.15,42,{farinha:70,manteiga:20,acucar:20,leite:35,especiarias:3,fermento:3}],
+    ["Croissant",.15,35,{farinha:60,manteiga:35,leite:20,acucar:8,fermento:2}],
+    ["Baguete recheada",.10,89,{farinha:120,presunto:50,cheddar:30,alface:15,manteiga:10,...E}]]),
+  cafe: T("Café / konditori (fika)","Cafés, padarias & doces",450000,60,3,3.0,/coffee|cafe|konditori/i,[
+    ["Café coado",.35,38,{cafe:15,leite:20}],
+    ["Latte",.25,52,{cafe:18,leite:220}],
+    ["Kanelbulle",.20,42,{farinha:70,manteiga:20,acucar:20,leite:35,especiarias:2,fermento:3}],
+    ["Fatia de torta",.10,69,{farinha:25,ovo:30,creme:60,acucar:30,morango:20}],
+    ["Sanduíche",.10,89,{paofermentado:100,presunto:40,cheddar:30,alface:15,manteiga:10,...E}]]),
+  glass: T("Sorveteria","Cafés, padarias & doces",400000,40,3,1.0,/ice_cream|gelato|glass/i,[
+    ["1 bola",.30,45,{leite:60,creme:30,acucar:18,...E}],
+    ["2 bolas",.40,65,{leite:120,creme:60,acucar:35,...E}],
+    ["Milkshake",.15,79,{leite:250,creme:60,acucar:40,...E}],
+    ["Sorbet de frutas",.15,49,{frutasv:90,acucar:25,...E}]]),
+  donuts: T("Donuts","Cafés, padarias & doces",450000,40,3,0.5,/donut|doughnut/i,[
+    ["Donut clássico",.45,35,{farinha:55,acucar:20,ovo:10,leite:20,oleo:15,fermento:2}],
+    ["Donut recheado",.35,42,{farinha:55,acucar:25,ovo:10,leite:20,oleo:15,creme:25,fermento:2}],
+    ["Caixa com 6",.20,199,{farinha:330,acucar:130,ovo:60,leite:120,oleo:90,chocolate:40,fermento:12,...E}]]),
+  waffle: T("Waffles","Cafés, padarias & doces",300000,35,2,0.3,/waffle|våffl/i,[
+    ["Waffle com geleia e chantilly",.50,75,{farinha:70,ovo:30,leite:100,manteiga:20,frutasv:40,creme:40,acucar:10,...E}],
+    ["Waffle chocolate & banana",.30,85,{farinha:70,ovo:30,leite:100,manteiga:20,chocolate:40,banana:50,...E}],
+    ["Waffle salgado de salmão",.20,109,{farinha:70,ovo:30,leite:100,manteiga:20,salmaodef:50,creamcheese:30,...E}]]),
+  bubbletea: T("Bubble tea","Cafés, padarias & doces",350000,35,2,0.4,/bubble|boba|tea/i,[
+    ["Milk tea com pérolas",.45,69,{cha:8,leite:200,tapioca:60,acucar:25,...E}],
+    ["Matcha latte com pérolas",.20,75,{cha:6,leiteaveia:220,tapioca:60,xarope:25,...E}],
+    ["Chá de frutas",.35,65,{cha:6,frutasv:80,xarope:30,tapioca:50,...E}]]),
+
+  acai: T("Açaí & smoothies","Saudável",350000,35,2,0.6,/acai|açaí|smoothie|juice/i,[
+    ["Açaí bowl",.45,119,{acai:200,banana:80,granola:40,morango:30,...E}],
+    ["Smoothie",.35,75,{frutasv:150,banana:80,iogurte:100,...E}],
+    ["Suco verde",.20,69,{espinafre:50,maca:200,pepino:100,limao:20,...E}]]),
+  salada: T("Saladas & bowls","Saudável",500000,60,3,0.8,/salad|healthy|bowl/i,[
+    ["Bowl de frango e quinoa",.35,129,{quinoa:80,frango:120,espinafre:40,abacate:50,tomate:50,azeite:15,...E}],
+    ["Salada de salmão",.25,145,{salmao:110,alface:80,pepino:50,abacate:50,limao:10,azeite:15,...E}],
+    ["Bowl de feta e grão",.20,125,{feta:80,grao:100,alface:60,tomate:50,azeite:15,...E}],
+    ["Bowl vegano de tofu",.20,119,{tofu:120,quinoa:80,espinafre:40,pimentao:50,gengibre:10,...E}]]),
+  vegano: T("Restaurante vegano","Saudável",650000,75,4,0.3,/vegan|vegetarian/i,[
+    ["Burger vegano + fritas",.30,159,{tofu:130,grao:50,brioche:80,alface:20,tomate:30,fritas:150,oleo:20,...E}],
+    ["Curry de grão-de-bico",.25,145,{grao:160,coco:120,curry:20,espinafre:40,arrozj:100,...E}],
+    ["Bowl de tofu",.25,139,{tofu:130,quinoa:80,abacate:50,pimentao:50,gengibre:10,...E}],
+    ["Brownie vegano",.20,55,{farinha:40,chocolate:35,acucar:30,leiteaveia:40,oleo:15}]]),
+
+  indiano: T("Indiano","Cozinhas do mundo",800000,100,5,0.5,/indian|nepal|pakistan/i,[
+    ["Butter chicken",.35,165,{frango:160,creme:60,manteiga:20,curry:25,arrozj:100,...E}],
+    ["Curry de cordeiro",.20,179,{cordeiro:160,curry:30,cebola:50,arrozj:100,...E}],
+    ["Chana masala (veg)",.20,145,{grao:150,curry:25,coco:80,arrozj:100,...E}],
+    ["Naan",.15,35,{farinha:120,iogurte:30,manteiga:10}],
+    ["Samosa (2)",.10,59,{farinha:60,batata:100,oleo:20,curry:5,...E}]]),
+  grego: T("Grego (gyros / souvlaki)","Cozinhas do mundo",600000,70,4,0.4,/greek|gyros|souvlaki/i,[
+    ["Gyros na pita",.40,115,{porco:160,pita:90,tomate:30,cebola:20,iogurte:40,pepino:20,fritas:60,oleo:10,...E}],
+    ["Prato de souvlaki",.25,169,{frango:180,pita:60,batata:200,iogurte:50,alface:40,...E}],
+    ["Salada grega",.20,129,{feta:90,tomate:120,pepino:80,azeitona:30,cebola:20,azeite:20,...E}],
+    ["Moussaka",.15,165,{carne:150,batata:150,molho:80,leite:80,manteiga:15,farinha:15,...E}]]),
+  libanes: T("Libanês / meze","Cozinhas do mundo",650000,80,4,0.3,/lebanese|syrian|meze|middle_eastern/i,[
+    ["Meze para 1",.35,179,{grao:150,tahine:40,pita:100,feta:50,azeitona:30,azeite:20,ervas:15,...E}],
+    ["Shish taouk",.30,169,{frango:180,arrozj:100,gengibre:10,iogurte:40,alface:40,...E}],
+    ["Prato de falafel",.20,149,{grao:180,tahine:40,pita:80,tomate:50,oleo:20,...E}],
+    ["Shawarma de carne",.15,175,{cordeiro:180,pita:80,tahine:30,cebola:30,...E}]]),
+  brasileiro: T("Lanchonete brasileira","Cozinhas do mundo",450000,55,3,0.2,/brazil/i,[
+    ["Coxinha (2)",.30,69,{frango:80,farinha:70,batata:40,leite:50,oleo:30,...E}],
+    ["Pão de queijo (5)",.25,55,{polvilho:80,ovo:30,leite:40,parmesao:25,mussarela:25,oleo:10,...E}],
+    ["Pastel de carne",.20,65,{farinha:80,carne:70,cheddar:20,oleo:30,...E}],
+    ["Feijoada",.15,175,{feijaopreto:180,linguica:70,bacon:40,arrozj:120,...E}],
+    ["Açaí no copo",.10,89,{acai:180,banana:40,granola:30,...E}]]),
+
+  grill: T("Grill / steakhouse","Restaurante & bar",1500000,160,8,0.2,/steak|grill|barbecue|bbq/i,[
+    ["Entrecôte 250 g",.35,345,{boi:270,batata:200,manteiga:20,alface:40}],
+    ["Picanha",.20,365,{boi:280,batata:200,cebola:40,ervas:5}],
+    ["Hambúrguer da casa",.20,215,{carne:200,brioche:80,cheddar:30,fritas:150,oleo:20}],
+    ["Costela de porco",.15,275,{costela:450,xarope:30,batata:200}],
+    ["Frango grelhado",.10,245,{frango:220,batata:200,espinafre:50,manteiga:15}]]),
+  fishchips: T("Peixe & frutos do mar","Restaurante & bar",800000,80,5,0.3,/fish|seafood/i,[
+    ["Fish & chips",.40,165,{peixe:180,farinha:50,fritas:200,oleo:40,limao:10,...E}],
+    ["Mexilhões ao vinho",.20,195,{mexilhao:500,vinho:80,creme:50,manteiga:15,paofermentado:50}],
+    ["Toast Skagen",.25,175,{camarao:120,creme:40,paofermentado:60,manteiga:10,ervas:5,limao:10}],
+    ["Sopa de peixe",.15,185,{peixe:120,camarao:50,creme:60,batata:80,ervas:5}]]),
+  brunch: T("Brunch café","Restaurante & bar",650000,85,5,0.4,/brunch|breakfast/i,[
+    ["Prato de brunch",.35,225,{ovo:100,bacon:50,paofermentado:80,abacate:60,iogurte:80,frutasv:40,granola:20,cafe:15,leite:150}],
+    ["Avocado toast",.25,135,{paofermentado:90,abacate:100,ovo:50,limao:5,ervas:3}],
+    ["Eggs Benedict",.25,155,{ovo:110,manteiga:40,presunto:50,paofermentado:80,espinafre:30}],
+    ["Panquecas americanas",.15,125,{farinha:90,ovo:50,leite:120,manteiga:15,xarope:30,frutasv:50}]]),
+  tapas: T("Tapas & vinhos","Restaurante & bar",1000000,110,6,0.3,/tapas|spanish|wine/i,[
+    ["Taça de vinho",.35,115,{vinho:150}],
+    ["Patatas bravas",.15,79,{batata:200,oleo:30,molho:50}],
+    ["Gambas al ajillo",.15,125,{camarao:120,azeite:40,gengibre:10,paofermentado:40}],
+    ["Tábua de frios",.20,185,{chorizo:60,manchego:60,presunto:40,azeitona:40,paofermentado:60}],
+    ["Croquetas (4)",.15,95,{leite:120,farinha:40,manteiga:20,presunto:40,oleo:30}]]),
+});
+Object.assign(MENUS.pizza,{g:"Pizza & massas"});
+Object.assign(MENUS.sushi,{g:"Asiático"});
+Object.assign(MENUS.ramen,{g:"Asiático"});
+Object.assign(MENUS.burger,{g:"Street food & lanches"});
+Object.assign(MENUS.kiosk,{g:"Cafés, padarias & doces"});
+
+// Monta o seletor agrupado por categoria
+(function buildSelect(){
+  const sel=document.getElementById("bizType"), groups={};
+  for(const [k,m] of Object.entries(MENUS)) (groups[m.g] ||= []).push([k,m.label]);
+  sel.innerHTML=Object.entries(groups).map(([g,list])=>
+    `<optgroup label="${g}">${list.sort((a,b)=>a[1].localeCompare(b[1],"pt")).map(([k,l])=>`<option value="${k}"${k==="pizza"?" selected":""}>${l}</option>`).join("")}</optgroup>`).join("");
+})();
+
+// Sazonalidade (jan→dez) e rampa de abertura (meses 1–3)
+const SEASON = [0.85,0.88,0.95,1.00,1.05,1.10,0.95,0.95,1.05,1.00,0.98,1.08];
+const RAMP = [0.55,0.75,0.9];
+const MONTHS = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+
+/* ===================== ESTADO ===================== */
+const S = {lat:57.7035,lon:11.9668,zone:null,osm:null,scenario:1};
+const $ = id => document.getElementById(id);
+const fmt = (n,d=0) => Number.isFinite(n) ? n.toLocaleString("sv-SE",{maximumFractionDigits:d,minimumFractionDigits:d}) : "–";
+const kr = n => fmt(Math.round(n)) + " kr";
+
+/* ===================== MAPA ===================== */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let map = null, marker = null;
+
+// Estilo reserva (raster do OpenStreetMap, sem prédios 3D) caso o vetorial falhe
+const FALLBACK_STYLE = {version:8,sources:{osm:{type:"raster",tileSize:256,
+  tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],attribution:"© OpenStreetMap"}},
+  layers:[{id:"osm",type:"raster",source:"osm"}]};
+
+function circleGeo(lat,lon,rM){
+  const pts=[], n=64, dLat=rM/111320, dLon=rM/(111320*Math.cos(lat*Math.PI/180));
+  for(let i=0;i<=n;i++){const a=i/n*2*Math.PI; pts.push([lon+dLon*Math.cos(a), lat+dLat*Math.sin(a)]);}
+  return {type:"Feature",geometry:{type:"Polygon",coordinates:[pts]}};
+}
+
+function initMap(){
+  if(typeof maplibregl === "undefined"){
+    $("status").textContent = "A biblioteca do mapa não carregou (bloqueada ou sem internet). O simulador funciona mesmo assim.";
+    return false;
+  }
+  try{
+    map = new maplibregl.Map({
+      container:"map", style:"https://tiles.openfreemap.org/styles/liberty",
+      center:[S.lon,S.lat], zoom:15, pitch:55, bearing:-20
+    });
+  }catch(err){
+    $("status").textContent = "Não foi possível criar o mapa (WebGL desativado?): " + err.message;
+    return false;
+  }
+  let loaded = false, usedFallback = false;
+  map.on("error", e => {
+    console.warn("Mapa:", e.error || e);
+    if(!loaded && !usedFallback){ usedFallback = true; map.setStyle(FALLBACK_STYLE);
+      $("status").textContent = "Mapa vetorial indisponível; usando mapa simples do OSM."; }
+  });
+  map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),"top-right");
+  marker = new maplibregl.Marker({draggable:true,color:"#0f766e"}).setLngLat([S.lon,S.lat]).addTo(map);
+  marker.on("dragend",()=>{const ll=marker.getLngLat(); S.lat=ll.lat; S.lon=ll.lng; onMove();});
+  map.on("click",e=>{ marker.setLngLat(e.lngLat); S.lat=e.lngLat.lat; S.lon=e.lngLat.lng; onMove(); });
+  map.on("load",()=>{ loaded = true; setupLayers(); onMove(); });
+  return true;
+}
+
+function setupLayers(){
+  // Prédios 3D (caso o estilo ainda não tenha)
+  const hasSrc = map.getSource("openmaptiles");
+  if(hasSrc && !map.getLayer("building-3d")){
+    map.addLayer({id:"bldg-3d-custom",type:"fill-extrusion",source:"openmaptiles","source-layer":"building",minzoom:13,
+      paint:{"fill-extrusion-color":"#d8d4cb","fill-extrusion-height":["coalesce",["get","render_height"],8],
+             "fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-opacity":0.85}});
+  }
+  map.addSource("radius",{type:"geojson",data:circleGeo(S.lat,S.lon,+$("radius").value)});
+  map.addLayer({id:"radius-fill",type:"fill",source:"radius",paint:{"fill-color":"#0f766e","fill-opacity":0.08}});
+  map.addLayer({id:"radius-line",type:"line",source:"radius",paint:{"line-color":"#0f766e","line-width":2,"line-dasharray":[2,1]}});
+  map.addSource("pois",{type:"geojson",data:{type:"FeatureCollection",features:[]}});
+  map.addLayer({id:"pois",type:"circle",source:"pois",paint:{
+    "circle-radius":["match",["get","k"],"direct",7,"transit",4,5],
+    "circle-color":["match",["get","k"],"direct","#dc2626","transit","#2563eb","#64748b"],
+    "circle-stroke-color":"#fff","circle-stroke-width":1.5}});
+  const popup = new maplibregl.Popup({closeButton:false,closeOnClick:false});
+  map.on("mouseenter","pois",e=>{map.getCanvas().style.cursor="pointer";const p=e.features[0].properties;
+    popup.setLngLat(e.lngLat).setHTML(`<b>${esc(p.name||"(sem nome)")}</b><br>${esc(p.cuisine||p.k)}`).addTo(map);});
+  map.on("mouseleave","pois",()=>{map.getCanvas().style.cursor="";popup.remove();});
+}
+
+let radiusTimer;
+$("radius").addEventListener("input",()=>{
+  $("radiusLbl").textContent=$("radius").value;
+  if(map && map.getSource("radius")) map.getSource("radius").setData(circleGeo(S.lat,S.lon,+$("radius").value));
+  clearTimeout(radiusTimer); radiusTimer=setTimeout(fetchOSM,700);
+});
+
+function nearestZone(lat,lon){
+  let best=null,bd=1e9;
+  for(const z of ZONES){const d=Math.hypot(lat-z.lat,(lon-z.lon)*Math.cos(lat*Math.PI/180)); if(d<bd){bd=d;best=z;}}
+  return best;
+}
+
+function onMove(){
+  const z = nearestZone(S.lat,S.lon); S.zone=z;
+  $("density").value=z.dens; $("rentM2").value=z.rent;
+  $("zoneHint").textContent=`Zona mais próxima: ${z.n}. Valores editáveis.`;
+  if(map && map.getSource("radius")) map.getSource("radius").setData(circleGeo(S.lat,S.lon,+$("radius").value));
+  fetchOSM();
+}
+
+/* ===================== OPENSTREETMAP (Overpass) ===================== */
+let osmCtrl;
+async function fetchOSM(){
+  const r=+$("radius").value, a=`(around:${r},${S.lat.toFixed(5)},${S.lon.toFixed(5)})`;
+  const q=`[out:json][timeout:25];(
+    nwr["amenity"~"^(restaurant|fast_food|cafe|ice_cream|bar|pub)$"]${a};
+    nwr["shop"~"^(bakery|pastry|confectionery)$"]${a};
+    node["railway"="tram_stop"]${a};
+    node["highway"="bus_stop"]${a};
+    node["shop"]${a};
+    nwr["office"]${a};
+  );out center tags;`;
+  $("status").textContent="Buscando concorrentes e transporte no OpenStreetMap…";
+  if(osmCtrl) osmCtrl.abort(); osmCtrl=new AbortController();
+  const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+  for(const url of endpoints){
+    try{
+      const res=await fetch(url,{method:"POST",body:"data="+encodeURIComponent(q),
+        headers:{"Content-Type":"application/x-www-form-urlencoded"},signal:osmCtrl.signal});
+      if(!res.ok) throw new Error(res.status);
+      const js=await res.json(); processOSM(js.elements||[]); return;
+    }catch(e){ if(e.name==="AbortError") return; }
+  }
+  $("status").textContent="Não consegui acessar o OpenStreetMap agora; usando só estimativas.";
+  S.osm={direct:[],other:[],transit:0,shops:0,offices:0}; recalc();
+}
+
+function processOSM(els){
+  const type=$("bizType").value, rx=MENUS[type].comp;
+  const out={direct:[],other:[],transit:0,shops:0,offices:0}, feats=[];
+  for(const e of els){
+    const t=e.tags||{}, lat=e.lat??e.center?.lat, lon=e.lon??e.center?.lon; if(lat==null) continue;
+    let k=null;
+    const isFood = t.amenity || /^(bakery|pastry|confectionery)$/.test(t.shop||"");
+    if(isFood){
+      const hay=[t.cuisine,t.name,t.amenity,t.shop].filter(Boolean).join(" ")+(type==="kiosk"&&t.amenity==="cafe"?" coffee":"");
+      k = rx.test(hay) ? "direct" : "other";
+      (k==="direct"?out.direct:out.other).push({name:t.name,cuisine:t.cuisine||t.amenity||t.shop});
+    } else if(t.railway==="tram_stop"||t.highway==="bus_stop"){ k="transit"; out.transit++; }
+    else if(t.shop){ out.shops++; }
+    else if(t.office){ out.offices++; }
+    if(k) feats.push({type:"Feature",geometry:{type:"Point",coordinates:[lon,lat]},
+      properties:{k,name:t.name||"",cuisine:t.cuisine||t.amenity||t.shop||(k==="transit"?"parada":"")}});
+  }
+  S.osm=out; S.osmRaw=els;
+  if(map && map.getSource("pois")) map.getSource("pois").setData({type:"FeatureCollection",features:feats});
+  $("status").textContent=`${out.direct.length} concorrentes diretos · ${out.other.length} outros · ${out.transit} paradas · ${out.shops} lojas · ${out.offices} escritórios`;
+  recalc();
+}
+
+/* ===================== DEFAULTS POR NEGÓCIO ===================== */
+function applyBizDefaults(){
+  const m=MENUS[$("bizType").value];
+  $("invest").value=m.invest; $("areaM2").value=m.area; $("staff").value=m.staff; $("freq").value=m.freq;
+  if(S.osmRaw) processOSM(S.osmRaw); else recalc();
+}
+$("bizType").addEventListener("change",applyBizDefaults);
+
+/* ===================== MODELO ===================== */
+function model(){
+  const type=$("bizType").value, M=MENUS[type];
+  const v=id=>+$(id).value||0;
+  const r=v("radius"), areaKm2=Math.PI*(r/1000)**2;
+  const residents=v("density")*areaKm2;
+  const osm=S.osm||{direct:[],other:[],transit:0,shops:0,offices:0};
+  const nDirect=osm.direct.length, nOther=osm.other.length;
+
+  // Passantes/dia: contagem manual ou proxy (zona + transporte + comércio + escritórios)
+  const hours=v("hours"), days=v("days");
+  const pedProxy = (S.zone?.ped||0.5)*2500 + osm.transit*250 + osm.shops*12 + osm.offices*8;
+  const passersDay = v("pedHour")>0 ? v("pedHour")*hours : Math.min(pedProxy,40000);
+
+  // Fatia de mercado entre moradores
+  const share = (v("shareMax")/100) / (1 + nDirect + nOther*0.05);
+  const custFromResidents = residents * v("freq")/30 * share;
+  const custFromPassers = passersDay * v("conv")/100;
+  const custDay = custFromResidents + custFromPassers;
+
+  // Cardápio
+  const cmvT=v("cmv")/100, moms=v("moms")/100, useSug=$("useSuggested").checked;
+  const items=M.items.map(it=>{
+    let cost=0; for(const [k,q] of Object.entries(it.r)){const g=ING[k]; cost += g.u==="un" ? q*g.p : q/1000*g.p;}
+    const sug=Math.ceil(cost/cmvT*(1+moms)/5)*5;
+    const price=useSug?sug:it.ref;
+    const cmvAct=cost/(price/(1+moms));
+    return {...it,cost,sug,price,cmvAct};
+  });
+  const avgPrice=items.reduce((s,i)=>s+i.price*i.mix,0);
+  const avgCost=items.reduce((s,i)=>s+i.cost*i.mix,0);
+  const extras=v("extrasPct")/100, ipc=v("itemsPerCust");
+  const ticket = avgPrice*ipc/(1-extras);            // com moms
+  const foodCostPerCust = avgCost*ipc + (ticket*extras/(1+moms))*0.30; // extras com CMV 30%
+
+  // Custos fixos
+  const rentMonth=v("rentM2")*v("areaM2")/12;
+  const staffMonth=v("staff")*v("salary")*(1+v("empTax")/100);
+  const otherFixed=v("otherFixed");
+  const delivShare=v("deliveryPct")/100, delivFee=v("deliveryFee")/100;
+
+  // Ano 1 (mês de abertura = mês atual)
+  const start=new Date().getMonth(), sc=S.scenario;
+  let cash=-v("invest"), breakEven=null;
+  const rows=[];
+  for(let i=0;i<12;i++){
+    const mi=(start+i)%12, f=SEASON[mi]*(RAMP[i]??1)*sc;
+    const cust=custDay*f*days;
+    const grossInc=cust*ticket, net=grossInc/(1+moms);
+    const food=cust*foodCostPerCust;
+    const deliv=net*delivShare*delivFee;
+    const card=net*0.015;
+    const profit=net-food-deliv-card-rentMonth-staffMonth-otherFixed;
+    cash+=profit; if(breakEven===null && cash>=0) breakEven=i+1;
+    rows.push({m:MONTHS[mi],cust,net,food,deliv:deliv+card,rent:rentMonth,staff:staffMonth,other:otherFixed,profit,cash});
+  }
+  const tot=k=>rows.reduce((s,r)=>s+r[k],0);
+
+  // Insumos (média mensal do cenário)
+  const portionsMonth = tot("cust")/12*ipc;
+  const supply = {};
+  for(const it of items) for(const [k,q] of Object.entries(it.r)){
+    supply[k]=(supply[k]||0) + q*it.mix*portionsMonth;
+  }
+
+  // Ponto de equilíbrio em clientes/dia
+  const contribPerCust = ticket/(1+moms)*(1-delivShare*delivFee-0.015) - foodCostPerCust;
+  const beCustDay = (rentMonth+staffMonth+otherFixed)/contribPerCust/days;
+
+  return {type,M,r,areaKm2,residents,nDirect,nOther,osm,passersDay,share,custFromResidents,custFromPassers,custDay,
+    items,ticket,foodCostPerCust,rentMonth,staffMonth,otherFixed,rows,tot,breakEven,supply,portionsMonth,beCustDay,contribPerCust};
+}
+
+/* ===================== RENDER ===================== */
+let chart;
+function recalc(){
+  $("cmvLbl").textContent=$("cmv").value;
+  const R=model();
+  const rev=R.tot("net"), prof=R.tot("profit");
+  $("kpis").innerHTML=[
+    ["Moradores no raio",fmt(R.residents)],
+    ["Concorrentes diretos",R.nDirect],
+    ["Clientes/dia (ano estável)",fmt(R.custDay)],
+    ["Equilíbrio (clientes/dia)",fmt(R.beCustDay)],
+    ["Ticket médio",kr(R.ticket)],
+    ["Receita ano 1 (s/ moms)",kr(rev)],
+    ["Resultado ano 1",`<span class="${prof<0?"neg":"pos"}">${kr(prof)}</span>`],
+    ["Payback",R.breakEven?`mês ${R.breakEven}`:"> 12 meses"],
+  ].map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join("");
+
+  // Local
+  $("t-local").innerHTML=`
+   <div class="card"><table>
+    <tr><th>Variável</th><th>Valor</th></tr>
+    <tr><td>Zona</td><td>${S.zone?.n||"–"}</td></tr>
+    <tr><td>Área do raio</td><td>${fmt(R.areaKm2,2)} km²</td></tr>
+    <tr><td>Moradores estimados (densidade × área)</td><td>${fmt(R.residents)}</td></tr>
+    <tr><td>Passantes/dia ${+$("pedHour").value>0?"(contagem manual)":"(proxy)"}</td><td>${fmt(R.passersDay)}</td></tr>
+    <tr><td>Paradas de bonde/ônibus</td><td>${R.osm.transit}</td></tr>
+    <tr><td>Lojas · escritórios</td><td>${R.osm.shops} · ${R.osm.offices}</td></tr>
+    <tr><td>Fatia estimada dos moradores</td><td>${fmt(R.share*100,1)} %</td></tr>
+    <tr><td>Clientes/dia vindos de moradores</td><td>${fmt(R.custFromResidents,1)}</td></tr>
+    <tr><td>Clientes/dia vindos de passantes</td><td>${fmt(R.custFromPassers,1)}</td></tr>
+    <tr><td>Aluguel mensal (${$("areaM2").value} m²)</td><td>${kr(R.rentMonth)}</td></tr>
+   </table></div>
+   <div class="card"><b>Concorrentes diretos no raio (${R.nDirect})</b>
+    <table><tr><th>Nome</th><th>Cozinha</th></tr>
+    ${R.osm.direct.slice(0,40).map(c=>`<tr><td>${esc(c.name||"(sem nome)")}</td><td>${esc(c.cuisine||"")}</td></tr>`).join("")||"<tr><td colspan=2>Nenhum encontrado no OSM</td></tr>"}
+    </table><div class="hint">Fonte: OpenStreetMap. Pode faltar estabelecimento; confira no Google Maps.</div></div>`;
+
+  // Cardápio
+  $("t-menu").innerHTML=`<div class="card"><table>
+    <tr><th>Prato</th><th>Mix</th><th>Custo insumos</th><th>Preço sugerido (CMV ${$("cmv").value}%)</th><th>Ref. mercado</th><th>Preço usado</th><th>CMV real</th></tr>
+    ${R.items.map(i=>`<tr><td>${i.n}</td><td>${fmt(i.mix*100)}%</td><td>${kr(i.cost)}</td><td>${kr(i.sug)}</td><td>${kr(i.ref)}</td><td><b>${kr(i.price)}</b></td>
+      <td class="${i.cmvAct>0.38?"neg":""}">${fmt(i.cmvAct*100,1)}%</td></tr>`).join("")}
+    </table><div class="hint">Preços com moms. CMV real = custo ÷ preço sem moms. Os preços de mercado de referência são palpites; levante os preços dos concorrentes listados.</div></div>
+    <div class="card"><b>Ficha técnica</b><table><tr><th>Prato</th><th>Ingredientes (g ou un. por porção)</th></tr>
+    ${R.items.map(i=>`<tr><td>${i.n}</td><td style="text-align:left;white-space:normal">${Object.entries(i.r).map(([k,q])=>`${ING[k].n} ${q}${ING[k].u==="un"?" un":" g"}`).join(" · ")}</td></tr>`).join("")}
+    </table></div>`;
+
+  // Insumos
+  const freqOf=d=>d<=2?["Diária",30]:d<=5?["3×/semana",13]:d<=14?["Semanal",4.3]:d<=60?["Quinzenal",2]:["Mensal",1];
+  let supTot=0;
+  const sRows=Object.entries(R.supply).sort((a,b)=>b[1]*ING[b[0]].p-a[1]*ING[a[0]].p).map(([k,q])=>{
+    const g=ING[k], qty=g.u==="un"?q:q/1000, cost=qty*g.p; supTot+=cost;
+    const [fq,n]=freqOf(g.life);
+    return `<tr><td>${g.n}</td><td>${fmt(qty,1)} ${g.u}</td><td>${kr(g.p)}/${g.u}</td><td>${kr(cost)}</td><td>${fq}</td><td>${fmt(qty/n,1)} ${g.u}</td></tr>`;
+  }).join("");
+  $("t-supply").innerHTML=`<div class="card"><p style="margin-top:0">Média mensal no cenário atual: <b>${fmt(R.portionsMonth)}</b> porções/mês.</p><table>
+    <tr><th>Insumo</th><th>Qtd/mês</th><th>Preço</th><th>Custo/mês</th><th>Frequência</th><th>Qtd por pedido</th></tr>${sRows}
+    <tr><td><b>Total pratos</b></td><td></td><td></td><td><b>${kr(supTot)}</b></td><td></td><td></td></tr></table>
+    <div class="hint">Frequência definida pela validade do insumo. Preços de atacado ilustrativos; peça cotação a Menigo, Martin & Servera etc. Bebidas e extras não estão listados aqui.</div></div>`;
+
+  // Ano 1
+  const rows=R.rows;
+  $("yearTable").innerHTML=`<table><tr><th>Mês</th><th>Clientes</th><th>Receita s/ moms</th><th>Insumos</th><th>App+cartão</th><th>Aluguel</th><th>Pessoal</th><th>Outros</th><th>Resultado</th><th>Caixa acum.</th></tr>
+    ${rows.map(r=>`<tr><td>${r.m}</td><td>${fmt(r.cust)}</td><td>${kr(r.net)}</td><td>${kr(r.food)}</td><td>${kr(r.deliv)}</td><td>${kr(r.rent)}</td><td>${kr(r.staff)}</td><td>${kr(r.other)}</td>
+      <td class="${r.profit<0?"neg":"pos"}">${kr(r.profit)}</td><td class="${r.cash<0?"neg":"pos"}">${kr(r.cash)}</td></tr>`).join("")}
+    <tr><td><b>Total</b></td><td><b>${fmt(R.tot("cust"))}</b></td><td><b>${kr(R.tot("net"))}</b></td><td>${kr(R.tot("food"))}</td><td>${kr(R.tot("deliv"))}</td><td>${kr(R.tot("rent"))}</td><td>${kr(R.tot("staff"))}</td><td>${kr(R.tot("other"))}</td><td><b>${kr(R.tot("profit"))}</b></td><td></td></tr></table>
+    <div class="hint">Caixa começa negativo pelo investimento inicial. Rampa de abertura: 55%, 75% e 90% nos meses 1–3. Sem impostos sobre lucro, depreciação ou capital de giro.</div>`;
+
+  const data={labels:rows.map(r=>r.m),datasets:[
+    {type:"bar",label:"Receita",data:rows.map(r=>r.net),backgroundColor:"#5eada4"},
+    {type:"bar",label:"Custos",data:rows.map(r=>r.net-r.profit),backgroundColor:"#d6d3cb"},
+    {type:"line",label:"Caixa acumulado",data:rows.map(r=>r.cash),borderColor:"#0f172a",borderWidth:2,pointRadius:2,tension:.25},
+  ]};
+  if(typeof Chart==="undefined"){ $("chart").replaceWith(Object.assign(document.createElement("p"),{textContent:"Gráfico indisponível (biblioteca não carregou). A tabela abaixo tem os mesmos números.",id:"chart"})); }
+  else if(chart){chart.data=data;chart.update();}
+  else chart=new Chart($("chart"),{data,options:{responsive:true,interaction:{mode:"index",intersect:false},
+    scales:{y:{ticks:{callback:v=>fmt(v/1000)+"k"}}},plugins:{tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${kr(c.parsed.y)}`}}}}});
+
+  // Prompt
+  $("prompt").value=
+`Quero abrir um(a) ${R.M.label} em Gotemburgo (zona ${S.zone?.n}, coordenadas ${S.lat.toFixed(5)}, ${S.lon.toFixed(5)}).
+Raio de abrangência: ${R.r} m. Moradores estimados: ${fmt(R.residents)}. Passantes/dia: ${fmt(R.passersDay)}.
+Concorrentes diretos no raio (OSM): ${R.nDirect} — ${R.osm.direct.slice(0,15).map(c=>c.name||"sem nome").join(", ")}.
+Outros restaurantes/cafés: ${R.nOther}. Paradas de transporte: ${R.osm.transit}.
+Ponto: ${$("areaM2").value} m², aluguel ${$("rentM2").value} kr/m²/ano (${kr(R.rentMonth)}/mês). Equipe: ${$("staff").value} FTE.
+Cardápio e preços (com moms):
+${R.items.map(i=>`- ${i.n}: ${kr(i.price)} (custo ${kr(i.cost)}, CMV ${fmt(i.cmvAct*100,1)}%)`).join("\n")}
+Ticket médio ${kr(R.ticket)}. Clientes/dia estimados ${fmt(R.custDay)}; equilíbrio ${fmt(R.beCustDay)} clientes/dia.
+Resultado ano 1 (cenário ${S.scenario===1?"base":S.scenario<1?"pessimista":"otimista"}): receita ${kr(R.tot("net"))}, resultado ${kr(R.tot("profit"))}.
+
+Por favor:
+1) Aponte as premissas mais frágeis deste plano e como validá-las.
+2) Sugira ajustes no cardápio e nos preços considerando os concorrentes e o perfil da região.
+3) Liste riscos específicos (licenças, sazonalidade, mão de obra) para abrir esse negócio em Gotemburgo.`;
+}
+
+/* ===================== EVENTOS ===================== */
+document.querySelectorAll(".tabs:not(#scenarioTabs) button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll(".tabs:not(#scenarioTabs) button").forEach(x=>x.classList.remove("on"));
+  document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on"));
+  b.classList.add("on"); $(b.dataset.tab).classList.add("on");
+  if(b.dataset.tab==="t-year" && chart) chart.resize();
+});
+document.querySelectorAll("#scenarioTabs button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("#scenarioTabs button").forEach(x=>x.classList.remove("on"));
+  b.classList.add("on"); S.scenario=+b.dataset.sc; recalc();
+});
+document.querySelectorAll("aside input, aside select").forEach(el=>{
+  if(el.id==="radius"||el.id==="bizType") return;
+  el.addEventListener("change",recalc);
+});
+$("cmv").addEventListener("input",recalc);
+$("recalc").onclick=recalc;
+$("copyPrompt").onclick=async()=>{
+  try{await navigator.clipboard.writeText($("prompt").value);$("copyPrompt").textContent="Copiado ✓";}
+  catch{$("prompt").select();document.execCommand("copy");$("copyPrompt").textContent="Copiado ✓";}
+  setTimeout(()=>$("copyPrompt").textContent="Copiar prompt",1500);
+};
+
+applyBizDefaults();
+if(!initMap()) onMove();
+</script>
+</body>
+</html>
